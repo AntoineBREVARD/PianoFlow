@@ -76,7 +76,7 @@ Chaque dimension (hauteur, rythme, timing, main gauche, main droite, coordinatio
 
 ## Détection au micro (`mic.js`)
 
-Plutôt que d'identifier la note jouée (fragile avec les harmoniques), on teste si **les notes attendues** sont présentes dans le spectre : niveau de la fondamentale et des harmoniques 2 et 3, pénalité des sous-harmoniques, rejet de l'harmonique d'une note une octave plus bas, seuil relatif à un plancher de bruit calibré. Un appui n'est créé qu'après une **attaque** détectée (variation spectrale). Cette approche permet en principe de gérer plusieurs notes simultanées ; la fiabilité sur des accords n'est pas validée.
+Plutôt que d'identifier la note jouée (fragile avec les harmoniques), on teste si **les notes attendues** sont présentes dans le spectre : niveau de la fondamentale et des harmoniques 2 et 3, pénalité des sous-harmoniques, rejet de l'harmonique d'une note une octave plus bas, seuil relatif à un plancher de bruit calibré. Deux échelles de temps sont nécessaires : la fenêtre longue (~370 ms) donne la hauteur, mais elle noie les attaques. La **frappe** est donc détectée sur l'énergie d'une fenêtre courte (~46 ms). Une note n'est validée que si cette frappe est la sienne : son niveau monte, ou elle résonnait déjà et aucune autre note n'est apparue (la même note rejouée). Sans frappe, rien n'est validé. Ces règles sont testées sur un signal de piano simulé (`test-mic.mjs`) ; la fiabilité sur des accords n'est pas validée.
 
 ## Chaîne de build (GitHub Actions)
 
