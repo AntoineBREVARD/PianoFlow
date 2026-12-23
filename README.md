@@ -33,7 +33,7 @@
 |---|---|---|
 | **Modèle de niveau du joueur** | [`skill.js`](skill.js) | 11 dimensions (hauteur, rythme, timing, main gauche/droite, coordination, sauts, accords, tempo, endurance, hésitation), estimation bayésienne type Elo avec incertitude, oubli dans le temps et tendance. Chaque tentative met à jour le profil. |
 | **Analyse de morceau et planificateur adaptatif** | [`songplan.js`](songplan.js), [`goals.js`](goals.js) | Difficulté par phrase, étapes (main par main, deux mains, 60/80/100 % du tempo), blocs de travail bornés, révisions espacées, verdict de faisabilité, replanification quotidienne. |
-| **Détection de notes au micro** | [`mic.js`](mic.js) | FFT de 16 384 points ; on ne demande pas « quelle note ? » mais « les notes attendues sonnent-elles ? » (gabarit d'harmoniques pondéré, détection d'attaque par flux spectral, plancher de bruit calibré). |
+| **Détection de notes au micro** | [`mic.js`](mic.js) | FFT de 16 384 points ; on ne demande pas « quelle note ? » mais « les notes attendues sonnent-elles ? » (gabarit d'harmoniques pondéré, frappe détectée sur une fenêtre courte de 46 ms pour reconnaître aussi les notes répétées, plancher de bruit calibré). |
 | **Moteur de jeu temps réel** | [`app.js`](app.js), [`score.js`](score.js) | Canvas 2D, rendu du seul contenu visible, objets recyclés (pas d'allocation par image), ~0,5 ms de calcul par image ; mesuré à 60 images/s sur un Galaxy S21 Ultra. |
 | **Synthèse sonore** | [`synth.js`](synth.js) | Piano synthétisé avec Web Audio (pas d'échantillons à télécharger, donc hors ligne). |
 | **Import de partitions** | [`parsers.js`](parsers.js) | MusicXML compressé et MIDI, avec validation et garde-fous (taille d'archive, tempos aberrants). |
@@ -44,7 +44,7 @@ L'application n'a **aucune dépendance d'exécution** : pas de framework, pas de
 
 ## Qualité et intégration continue
 
-- **15 fichiers de tests** ([`run-tests.mjs`](run-tests.mjs)), sans bibliothèque : analyse de morceaux, modèle de niveau, planificateur (cohérence sur tous les morceaux et plusieurs durées), parseurs, partage, bouton Retour, rendu partition…
+- **16 fichiers de tests** ([`run-tests.mjs`](run-tests.mjs)), sans bibliothèque : analyse de morceaux, modèle de niveau, planificateur (cohérence sur tous les morceaux et plusieurs durées), parseurs, partage, bouton Retour, rendu partition, micro (sur un signal de piano simulé)…
 - **GitHub Actions** ([`apk.yml`](.github/workflows/apk.yml)) : à chaque changement, tests → vérification de la cohérence du cache hors ligne → génération du projet Android (Capacitor) → compilation → **vérification que l'APK est signé avec la clé attendue** → publication de l'artefact.
 - **Testé sur un vrai téléphone** : installation de l'APK, jeu à 60 images/s, micro avec un son de piano joué par un PC, notifications et feuille de partage Android. Ces essais ont révélé et corrigé de vrais défauts (par exemple des fausses notes comptées à tort avec le micro, un partage qui ne faisait rien dans l'APK).
 
