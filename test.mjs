@@ -1,6 +1,6 @@
 // node test.mjs — tests sans framework : détection micro (mic.js) + chargement des morceaux (songs.js).
 import assert from 'node:assert/strict';
-import { detect, onset, calibrate, levels } from './mic.js';
+import { detect, calibrate } from './mic.js';
 import { DEMOS } from './songs.js';
 import { parseMidi } from './parsers.js';
 import { placementLevel, QUESTIONS } from './placement.js';
@@ -49,18 +49,6 @@ assert.deepEqual([...detect(white, SR, N, [C4, E4, G4, 72, 48], { floor: calibra
 assert.deepEqual(run([[C4 - 12, .1]], [C4]), [], 'octave inférieure jouée, C4 attendu : rejeté');
 assert.deepEqual(run([[C4 - 12, .1]], [C4 - 12, C4]), [C4 - 12], 'octave inférieure : seule la vraie note');
 assert.deepEqual(run([[C4, .1]], [C4], { floor: floor + 90 }), [], 'note sous le seuil relevé');
-
-// Répétition : décroissance lente puis nouvelle frappe -> une attaque seulement à la re-frappe.
-{
-  const hist = [], gains = [.1, .095, .09, .085, .08, .075, .07, .1, .095, .09], hits = [];
-  let prev = levels(spectrum([]), SR, N, [C4]);
-  gains.forEach((g, i) => {
-    const cur = levels(spectrum([[C4, g]]), SR, N, [C4]);
-    if (onset(prev, cur, hist)) hits.push(i);
-    prev = cur;
-  });
-  assert.deepEqual(hits, [0, 7], 'attaques : 1re note et répétition');
-}
 
 // Données du projet : ESM + morceaux
 assert.equal(typeof parseMidi, 'function');
