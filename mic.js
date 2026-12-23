@@ -9,7 +9,7 @@
 //   tol     demi-largeur de recherche du pic, fraction de f     défaut 0.03
 //   range   plage dynamique max sous le pic le plus fort (anti fuite spectrale) défaut 60 dB
 //   octDb   rejet si le niveau à f/2 dépasse celui de f de ... dB  défaut 3
-// onset : minFlux (dB cumulés minimum, défaut 3), ratio (× médiane, défaut 2), hist (longueur, défaut 20).
+// Les frappes (attaques) sont suivies par createTracker, plus bas.
 
 const freq = m => 440 * 2 ** ((m - 69) / 12);
 
@@ -20,7 +20,8 @@ function peak(spec, binHz, f, tol) {
   for (let i = Math.max(1, c - w); i <= c + w && i < spec.length - 1; i++) if (spec[i] > pk) { pk = spec[i]; k = i; }
   if (k < 0) return -Infinity;
   const a = spec[k - 1], b = spec[k], g = spec[k + 1], d = a - 2 * b + g;
-  return d < 0 ? b - 0.125 * (a - g) * (a - g) / d : b; // sommet de la parabole
+  // interpolation seulement sur un vrai sommet : sinon (bord de la fenêtre, flanc d'un autre pic) elle donnait des niveaux absurdes
+  return d < 0 && b >= a && b >= g ? b - 0.125 * (a - g) * (a - g) / d : b;
 }
 
 export function levels(spec, sr, fftSize, midis, tol = 0.03) {
@@ -54,13 +55,46 @@ export function calibrate(frames) {
   return all[all.length >> 1];
 }
 
-// Attaque : flux spectral positif (somme des hausses de niveau) > médiane glissante × ratio.
-// prev/cur : tableaux de niveaux (cf. levels) ou nombres ; history : tableau de flux passés (mis à jour ici).
-export function onset(prev, cur, history, { minFlux = 3, ratio = 2, hist = 20 } = {}) {
-  const flux = Array.isArray(cur)
-    ? cur.reduce((a, x, i) => a + (isFinite(x) ? Math.max(0, x - (isFinite(prev[i]) ? prev[i] : x - 20)) : 0), 0)
-    : Math.max(0, cur - prev);
-  const s = [...history].sort((a, b) => a - b), med = s.length ? s[s.length >> 1] : 0;
-  history.push(flux); if (history.length > hist) history.shift();
-  return flux > minFlux && flux > med * ratio;
+// Suivi des frappes. La FFT longue (~370 ms) donne la hauteur mais noie les attaques : la frappe est détectée sur
+// l'énergie d'une fenêtre courte (~46 ms), puis la note n'est validée que si la frappe est bien la sienne :
+//  - elle apparaît (son niveau monte), ou
+//  - elle résonnait déjà et aucune AUTRE note n'est apparue (même note rejouée).
+// Sans frappe, rien ne se valide : une note qui résonne encore ne compte pas.
+export const RANGE = Array.from({ length: 61 }, (_, i) => 36 + i); // Do2 → Do7 : notes surveillées
+const HARM = [0, 12, -12, 19, -19, 24, -24]; // octaves / quintes : harmoniques, pas « une autre note »
+export function createTracker({ riseDb = 3, jumpDb = 1.4, minGapMs = 150, waitMs = 110, windowMs = 500, lookbackMs = 250, minRmsDb = -60 } = {}) {
+  let hist = [], attack = null, id = 0, now = new Map(), top = -Infinity;
+  const used = new Map(), seen = new Map();
+  const lv = (map, m) => map.get(m) ?? -200;
+  return {
+    // t en ms, rmsDb = énergie courte, levelsByMidi = Map midi → niveau (dB) sur RANGE
+    step(t, rmsDb, levelsByMidi) {
+      const past = hist.filter(h => t - h.t <= lookbackMs);
+      const since = past.filter(h => !attack || h.t >= attack.t + 80); // après une frappe, on repart de sa retombée
+      if (past.length >= 3 && since.length && rmsDb > minRmsDb && (!attack || t - attack.t >= minGapMs)) {
+        const low = Math.min(...since.map(h => h.rms)), prev = past[past.length - 1].rms;
+        if (rmsDb - low >= riseDb || rmsDb - prev >= jumpDb) { // nette remontée, ou saut d'une analyse à l'autre
+          const base = new Map();
+          for (const m of levelsByMidi.keys()) base.set(m, Math.min(...past.map(h => lv(h.lv, m))));
+          attack = { id: ++id, t, base, before: past[past.length - 1].lv };
+        }
+      }
+      hist = [...past, { t, rms: rmsDb, lv: levelsByMidi }];
+      now = levelsByMidi; top = Math.max(...now.values());
+    },
+    // true une seule fois par frappe et par note ; `present` = detect() la voit dans le spectre
+    confirm(t, m, present) {
+      const loud = present && lv(now, m) >= top - 24, n = loud ? (seen.get(m) || 0) + 1 : 0;
+      seen.set(m, n);
+      if (n < 2 || !attack || used.get(m) === attack.id) return false;
+      const age = t - attack.t;
+      if (age < waitMs || age > windowMs) return false; // le spectre met ~100 ms à montrer la nouvelle note
+      if (lv(now, m) - lv(attack.base, m) < 6) { // la note sonnait déjà : est-ce une autre qu'on vient de jouer ?
+        if (lv(attack.before, m) < top - 30) return false;
+        for (const [k, v] of now) if (!HARM.includes(k - m) && Math.abs(k - m) > 0 && v >= top - 10 && v - lv(attack.base, k) >= 12) return false;
+      }
+      used.set(m, attack.id);
+      return true;
+    },
+  };
 }

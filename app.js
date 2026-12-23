@@ -201,6 +201,9 @@ async function startInputs() {
       const a = audio(); const src = a.createMediaStreamSource(micStream);
       analyser = a.createAnalyser(); analyser.fftSize = 16384; analyser.smoothingTimeConstant = 0;
       src.connect(analyser);
+      fast = a.createAnalyser(); fast.fftSize = 2048; src.connect(fast); // fenêtre courte : repère les frappes
+      fastBuf = new Float32Array(fast.fftSize); micTr = mic.createTracker({ minRmsDb: -65 });
+      micTimer = setInterval(micTick, 33);
       micBuf = new Float32Array(analyser.frequencyBinCount); // alloué une seule fois par session micro
       if (store.get('sp.micFloor', null) == null) {
         calibMsg('Silence 2 s…');
@@ -224,7 +227,7 @@ async function startInputs() {
 }
 function stopMic() {
   if (micStream) micStream.getTracks().forEach(t => t.stop());
-  micStream = null; analyser = null; micBuf = null; micSt.clear();
+  clearInterval(micTimer); micStream = null; analyser = null; micBuf = null; fast = null; fastBuf = null; micTr = null;
 }
 // sons automatiques (démo / main non travaillée) : timers suivis pour pouvoir les couper
 const autoV = new Map();
@@ -240,24 +243,21 @@ function midiMsg(e) {
 // Détection micro : on ne cherche pas "quelle note", mais "est-ce que les notes ATTENDUES sonnent ?"
 // (méthode utilisée pour supporter les accords). Expérimental : calme + micro près du piano.
 // État par note attendue : niveau précédent, historique de flux, attaque en attente (ticks), anti-rebond.
-const micSt = new Map();
+let micTr = null, fast = null, fastBuf = null, micTimer = 0; // le micro a sa propre horloge : il ne dépend pas de la cadence d'affichage
 function micTick() {
-  if (!analyser || !G || !micBuf) return;
+  if (!analyser || !fast || !G || G.paused || !micBuf) return;
+  const now = performance.now();
   analyser.getFloatFrequencyData(micBuf);
+  fast.getFloatTimeDomainData(fastBuf);
+  let e = 0; for (let i = 0; i < fastBuf.length; i++) e += fastBuf[i] * fastBuf[i];
   const sr = ac.sampleRate, fft = analyser.fftSize, floor = micFloor;
-  const exp = new Set(expectedNow().map(n => n.m)), now = performance.now();
-  const found = mic.detect(micBuf, sr, fft, exp, { floor });
-  for (const m of exp) {
-    let s = micSt.get(m); if (!s) micSt.set(m, s = { prev: floor, hist: [], pend: 0, until: 0 });
-    const [cur] = mic.levels(micBuf, sr, fft, [m]);
-    if (mic.onset(s.prev, cur, s.hist)) s.pend = 3; // attaque : on laisse 3 analyses pour que detect() confirme
-    s.prev = isFinite(cur) ? cur : floor;
-    if (s.pend > 0) {
-      if (found.has(m) && now > s.until) { s.pend = 0; s.until = now + 300; press(m, 'mic' + m, 0.8, true, micLat * bps(), true); setTimeout(() => release('mic' + m), 150); }
-      else s.pend--;
-    }
-  }
-  for (const m of micSt.keys()) if (!exp.has(m)) micSt.delete(m);
+  const lv = mic.levels(micBuf, sr, fft, mic.RANGE);
+  micTr.step(now, 10 * Math.log10(e / fastBuf.length + 1e-12), new Map(mic.RANGE.map((m, i) => [m, Number.isFinite(lv[i]) ? lv[i] : -200])));
+  // seules les notes arrivées à la ligne sont validables (une frappe en avance n'est ni comptée ni « consommée »)
+  const limit = G.t - micLat * bps() + (G.mode === 'wait' ? 0.3 : 0.4);
+  const due = new Set(expectedNow().filter(n => n.s <= limit).map(n => n.m));
+  const found = mic.detect(micBuf, sr, fft, due, { floor });
+  for (const m of due) if (micTr.confirm(now, m, found.has(m))) { press(m, 'mic' + m, 0.8, true, micLat * bps(), true); setTimeout(() => release('mic' + m), 150); }
 }
 function expectedNow() {
   if (!G) return [];
@@ -806,13 +806,13 @@ function draw() {
   if (G.hud[1] !== bw2) $('#bar').style.width = G.hud[1] = bw2;
 }
 
-let micFrame = 0, slowT = 0, slowN = 0;
+let slowT = 0, slowN = 0;
 function loop(now) {
   if (!G) return;
   const raw = now - G.last, dt = Math.min(0.1, raw / 1000); G.last = now;
   // dpr adaptatif : moyenne > 24 ms sur 2 s => plafond 1.5 (frames d'au plus 100 ms comptées, pause ignorée)
   if (!G.paused && raw < 100) { slowT += raw; slowN++; if (slowT >= 2000) { if (slowT / slowN > 24 && dprCap > 1.5) { dprCap = 1.5; resize(); } slowT = 0; slowN = 0; } }
-  if (!G.paused) { G.secs += dt; update(dt); if (G && ++micFrame % 3 === 0) micTick(); }
+  if (!G.paused) { G.secs += dt; update(dt); }
   if (G) { draw(); requestAnimationFrame(loop); }
 }
 
